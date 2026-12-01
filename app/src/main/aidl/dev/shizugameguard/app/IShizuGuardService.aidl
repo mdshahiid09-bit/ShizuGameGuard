@@ -13,4 +13,6 @@ interface IShizuGuardService {
     String getForegroundPackage() = 8;
     int setStandbyBucket(String packageName, String bucket) = 9;
     String listUserPackages() = 10;
+    int trimCaches() = 11;
+    int compileGameSpeed(String packageName) = 12;
 }

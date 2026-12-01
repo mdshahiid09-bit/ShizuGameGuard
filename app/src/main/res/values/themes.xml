@@ -1,3 +1,9 @@
 <resources>
-    <style name="Theme.ShizuGameGuard" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.ShizuGameGuard" parent="android:Theme.Material.NoActionBar" />
+
+    <style name="Theme.ShizuGameGuard.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#070B14</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.ShizuGameGuard</item>
+    </style>
 </resources>

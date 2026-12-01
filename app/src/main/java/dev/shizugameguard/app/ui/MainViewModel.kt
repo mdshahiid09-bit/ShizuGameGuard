@@ -1,9 +1,12 @@
 package dev.shizugameguard.app.ui
 
+import android.app.ActivityManager
 import android.app.AppOpsManager
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.os.Process
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
@@ -26,6 +29,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+data class DeviceTelemetry(
+    val freeRamMb: Long = 0L,
+    val totalRamMb: Long = 0L,
+    val batteryTempC: Float = 0f,
+    val batteryPercent: Int = 0
+)
+
 data class MainUiState(
     val shizukuState: ShizukuState = ShizukuState.NotRunning,
     val sessionState: GuardSessionState = GuardSessionState.Idle,
@@ -36,6 +46,8 @@ data class MainUiState(
     val isLoadingApps: Boolean = true,
     val hasUsageStatsPermission: Boolean = false,
     val hasPendingSnapshots: Boolean = false,
+    val telemetry: DeviceTelemetry = DeviceTelemetry(),
+    val isBoosting: Boolean = false,
     val statusMessage: String? = null
 )
 
@@ -50,6 +62,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val usageStatsFlow = MutableStateFlow(checkUsageStatsPermission())
     private val pendingSnapshotsFlow = MutableStateFlow(false)
     private val statusMessageFlow = MutableStateFlow<String?>(null)
+    private val telemetryFlow = MutableStateFlow(readDeviceTelemetry())
+    private val isBoostingFlow = MutableStateFlow(false)
 
     private val baseDataFlow = combine(
         shizuku.state,
@@ -73,8 +87,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val uiState: StateFlow<MainUiState> = combine(
         baseDataFlow,
-        extraDataFlow
-    ) { base, extra ->
+        extraDataFlow,
+        telemetryFlow,
+        isBoostingFlow
+    ) { base, extra, telemetry, boosting ->
         MainUiState(
             shizukuState = base.shizukuState,
             sessionState = base.sessionState,
@@ -85,6 +101,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isLoadingApps = extra.loading,
             hasUsageStatsPermission = extra.usageOk,
             hasPendingSnapshots = extra.pending,
+            telemetry = telemetry,
+            isBoosting = boosting,
             statusMessage = extra.message
         )
     }.stateIn(
@@ -101,9 +119,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshPermissionsAndSnapshots() {
         shizuku.refreshState()
         usageStatsFlow.value = checkUsageStatsPermission()
+        telemetryFlow.value = readDeviceTelemetry()
         viewModelScope.launch {
             pendingSnapshotsFlow.value = repo.hasPendingSnapshots()
         }
+    }
+
+    fun boostAndLaunchGame(game: SelectedGameEntity) {
+        viewModelScope.launch {
+            isBoostingFlow.value = true
+            try {
+                val ctx = getApplication<Application>()
+                val launchIntent = ctx.packageManager.getLaunchIntentForPackage(game.packageName)
+                if (launchIntent == null) {
+                    statusMessageFlow.value = "Cannot launch ${game.appLabel}."
+                    return@launch
+                }
+
+                if (shizuku.state.value is ShizukuState.Ready) {
+                    repo.setAutoGuardEnabled(true)
+                    GameGuardService.start(ctx)
+                    repo.activateGameMode(game)
+                    pendingSnapshotsFlow.value = repo.hasPendingSnapshots()
+                } else {
+                    statusMessageFlow.value = "Launching ${game.appLabel} (Shizuku offline — no background lock)"
+                }
+
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(launchIntent)
+                telemetryFlow.value = readDeviceTelemetry()
+            } finally {
+                isBoostingFlow.value = false
+            }
+        }
+    }
+
+    private fun readDeviceTelemetry(): DeviceTelemetry {
+        val ctx = getApplication<Application>()
+        val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(memInfo)
+        val freeMb = memInfo.availMem / (1024L * 1024L)
+        val totalMb = memInfo.totalMem / (1024L * 1024L)
+
+        val batteryIntent = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val pct = if (level >= 0 && scale > 0) (level * 100) / scale else 0
+        val tempTenths = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+        return DeviceTelemetry(
+            freeRamMb = freeMb,
+            totalRamMb = totalMb,
+            batteryTempC = tempTenths / 10f,
+            batteryPercent = pct
+        )
     }
 
     fun reconnectShizuku() {

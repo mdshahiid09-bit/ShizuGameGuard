@@ -1,3 +1,11 @@
 -keep class dev.shizugameguard.app.shizuku.** { *; }
 -keep interface dev.shizugameguard.app.IShizuGuardService { *; }
--keep interface dev.shizugameguard.app.IShizuGuardService$Stub { *; }
+-keep class dev.shizugameguard.app.IShizuGuardService$Stub { *; }
+-keep class rikka.shizuku.** { *; }
+-keep interface rikka.shizuku.** { *; }
+-keep class moe.shizuku.** { *; }
+-keepclassmembers class * extends android.os.IInterface { *; }
+-keepclassmembers class * extends androidx.room.RoomDatabase { *; }
+-keep class dev.shizugameguard.app.data.local.** { *; }
+-dontwarn rikka.shizuku.**
+-dontwarn moe.shizuku.**

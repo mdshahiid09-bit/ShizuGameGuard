@@ -10,18 +10,27 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.Alignment
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import dev.shizugameguard.app.ui.components.PulseShieldIndicator
+import dev.shizugameguard.app.ui.components.ShieldVisualMode
+import kotlinx.coroutines.delay
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Shield
@@ -72,13 +81,28 @@ class MainActivity : ComponentActivity() {
     private var viewModelRef: MainViewModel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             ShizuGameGuardTheme {
                 val vm: MainViewModel = viewModel(factory = MainViewModel.Factory(application))
                 viewModelRef = vm
-                ShizuGameGuardRoot(vm = vm)
+                var showIntroSplash by rememberSaveable { mutableStateOf(true) }
+                LaunchedEffect(Unit) {
+                    delay(850L)
+                    showIntroSplash = false
+                }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ShizuGameGuardRoot(vm = vm)
+                    AnimatedVisibility(
+                        visible = showIntroSplash,
+                        enter = fadeIn(),
+                        exit = fadeOut(animationSpec = tween(350))
+                    ) {
+                        GamingSplashOverlay()
+                    }
+                }
             }
         }
     }
@@ -187,6 +211,7 @@ private fun ShizuGameGuardRoot(vm: MainViewModel) {
                     onOpenShizuku = vm::openShizukuApp,
                     onGrantUsageStats = vm::grantUsageStatsViaShizuku,
                     onToggleAutoGuard = vm::toggleAutoGuard,
+                    onBoostAndLaunch = vm::boostAndLaunchGame,
                     onForceRestoreAll = vm::forceRestoreAll,
                     onNavigateToGames = { currentTab = NavTab.Games },
                     onNavigateToBlocklist = { currentTab = NavTab.Blocklist }
@@ -205,6 +230,40 @@ private fun ShizuGameGuardRoot(vm: MainViewModel) {
                     onAddAllUserApps = vm::addAllUserAppsToBlocklist
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun GamingSplashOverlay() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.surfaceVariant
+                    )
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            PulseShieldIndicator(mode = ShieldVisualMode.WATCHING, size = 136.dp)
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "SHIZU GAME GUARD",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = NeonCyan
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "ROOTLESS SHIZUKU GAME BOOSTER",
+                style = MaterialTheme.typography.labelMedium,
+                color = NeonMagenta
+            )
         }
     }
 }

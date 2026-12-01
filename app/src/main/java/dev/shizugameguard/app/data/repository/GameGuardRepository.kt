@@ -292,6 +292,8 @@ class GameGuardRepository(
         }
 
         dao.insertSnapshots(snapshots)
+        runCatching { svc.trimCaches() }
+        runCatching { svc.compileGameSpeed(game.packageName) }
         val startedAt = System.currentTimeMillis()
         _sessionState.value = GuardSessionState.Active(
             gamePackage = game.packageName,

@@ -23,11 +23,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
@@ -57,9 +62,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.shizugameguard.app.data.local.SelectedGameEntity
 import dev.shizugameguard.app.data.repository.GuardSessionState
 import dev.shizugameguard.app.shizuku.ShizukuState
 import dev.shizugameguard.app.ui.MainUiState
+import dev.shizugameguard.app.ui.components.AppIconImage
 import dev.shizugameguard.app.ui.components.PulseShieldIndicator
 import dev.shizugameguard.app.ui.components.ShieldVisualMode
 import dev.shizugameguard.app.ui.theme.NeonCyan
@@ -79,6 +86,7 @@ fun DashboardScreen(
     onOpenShizuku: () -> Unit,
     onGrantUsageStats: () -> Unit,
     onToggleAutoGuard: (Boolean) -> Unit,
+    onBoostAndLaunch: (SelectedGameEntity) -> Unit,
     onForceRestoreAll: () -> Unit,
     onNavigateToGames: () -> Unit,
     onNavigateToBlocklist: () -> Unit,
@@ -400,6 +408,168 @@ fun DashboardScreen(
             }
         }
 
+        // Live RAM & Thermal Telemetry Strip
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        Brush.horizontalGradient(listOf(NeonCyan.copy(alpha = 0.45f), NeonMagenta.copy(alpha = 0.45f))),
+                        RoundedCornerShape(18.dp)
+                    )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TelemetryPill(
+                        icon = Icons.Rounded.Memory,
+                        label = "Free RAM",
+                        value = "${state.telemetry.freeRamMb} MB",
+                        accent = NeonCyan
+                    )
+                    TelemetryPill(
+                        icon = Icons.Rounded.Thermostat,
+                        label = "Temp",
+                        value = String.format(Locale.US, "%.1f°C", state.telemetry.batteryTempC),
+                        accent = if (state.telemetry.batteryTempC >= 42f) NeonRed else NeonGreen
+                    )
+                    TelemetryPill(
+                        icon = Icons.Rounded.BatteryChargingFull,
+                        label = "Battery",
+                        value = "${state.telemetry.batteryPercent}%",
+                        accent = NeonMagenta
+                    )
+                }
+            }
+        }
+
+        // Boost & Launch Game Deck
+        item {
+            val iconMap = remember(state.installedApps) {
+                state.installedApps.associate { it.packageName to it.icon }
+            }
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        Brush.linearGradient(listOf(NeonMagenta.copy(alpha = 0.6f), NeonCyan.copy(alpha = 0.6f))),
+                        RoundedCornerShape(20.dp)
+                    )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.RocketLaunch, contentDescription = null, tint = NeonMagenta)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Game Launcher & Booster",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                        if (state.selectedGames.isNotEmpty()) {
+                            Text(
+                                text = "${state.selectedGames.size} ready",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = NeonCyan
+                            )
+                        }
+                    }
+
+                    if (state.selectedGames.isEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Add Free Fire or any game to boost & launch directly.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp)
+                            )
+                            FilledTonalButton(onClick = onNavigateToGames) {
+                                Text("Add Game", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    } else {
+                        state.selectedGames.forEach { game ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.65f))
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AppIconImage(
+                                    drawable = iconMap[game.packageName],
+                                    contentDescription = game.appLabel,
+                                    size = 40.dp
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                ) {
+                                    Text(
+                                        text = game.appLabel,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Restricts ${state.restrictedApps.size} apps & boosts",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Button(
+                                    onClick = { onBoostAndLaunch(game) },
+                                    enabled = !state.isBoosting,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = NeonCyan,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Play", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Exactly 4 Stats Cards in a 2x2 Grid
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -600,6 +770,35 @@ private fun GamingStatCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun TelemetryPill(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    accent: Color
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(imageVector = icon, contentDescription = null, tint = accent)
+        Spacer(modifier = Modifier.width(6.dp))
+        Column {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }

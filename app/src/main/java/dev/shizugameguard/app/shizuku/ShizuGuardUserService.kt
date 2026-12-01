@@ -81,6 +81,15 @@ class ShizuGuardUserService : IShizuGuardService.Stub() {
         return exec(listOf("pm", "list", "packages", "-3")).stdout
     }
 
+    override fun trimCaches(): Int {
+        return exec(listOf("pm", "trim-caches", "512M")).exitCode
+    }
+
+    override fun compileGameSpeed(packageName: String): Int {
+        if (!CommandSanitizer.isValidPackageName(packageName)) return -1
+        return exec(listOf("cmd", "package", "compile", "-m", "speed-profile", packageName)).exitCode
+    }
+
     private data class ExecResult(val exitCode: Int, val stdout: String)
 
     private fun exec(command: List<String>): ExecResult {
