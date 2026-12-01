@@ -1,0 +1,3 @@
+-keep class dev.shizugameguard.app.shizuku.** { *; }
+-keep interface dev.shizugameguard.app.IShizuGuardService { *; }
+-keep interface dev.shizugameguard.app.IShizuGuardService$Stub { *; }
