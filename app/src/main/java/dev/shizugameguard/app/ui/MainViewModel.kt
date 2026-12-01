@@ -13,7 +13,6 @@ import dev.shizugameguard.app.ShizuGameGuardApp
 import dev.shizugameguard.app.data.local.GuardSettings
 import dev.shizugameguard.app.data.local.RestrictedAppEntity
 import dev.shizugameguard.app.data.local.SelectedGameEntity
-import dev.shizugameguard.app.data.local.SessionLogEntity
 import dev.shizugameguard.app.data.repository.GuardSessionState
 import dev.shizugameguard.app.data.repository.InstalledAppInfo
 import dev.shizugameguard.app.service.GameGuardService
@@ -33,7 +32,6 @@ data class MainUiState(
     val settings: GuardSettings = GuardSettings(),
     val selectedGames: List<SelectedGameEntity> = emptyList(),
     val restrictedApps: List<RestrictedAppEntity> = emptyList(),
-    val sessionLogs: List<SessionLogEntity> = emptyList(),
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val isLoadingApps: Boolean = true,
     val hasUsageStatsPermission: Boolean = false,
@@ -64,32 +62,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val extraDataFlow = combine(
-        repo.sessionLogs,
         installedAppsFlow,
         isLoadingAppsFlow,
         usageStatsFlow,
-        pendingSnapshotsFlow
-    ) { logs, installed, loading, usageOk, pending ->
-        ExtraSnapshot(logs, installed, loading, usageOk, pending)
+        pendingSnapshotsFlow,
+        statusMessageFlow
+    ) { installed, loading, usageOk, pending, message ->
+        ExtraSnapshot(installed, loading, usageOk, pending, message)
     }
 
     val uiState: StateFlow<MainUiState> = combine(
         baseDataFlow,
-        extraDataFlow,
-        statusMessageFlow
-    ) { base, extra, message ->
+        extraDataFlow
+    ) { base, extra ->
         MainUiState(
             shizukuState = base.shizukuState,
             sessionState = base.sessionState,
             settings = base.settings,
             selectedGames = base.games,
             restrictedApps = base.restricted,
-            sessionLogs = extra.logs,
             installedApps = extra.installed,
             isLoadingApps = extra.loading,
             hasUsageStatsPermission = extra.usageOk,
             hasPendingSnapshots = extra.pending,
-            statusMessage = message
+            statusMessage = extra.message
         )
     }.stateIn(
         scope = viewModelScope,
@@ -107,6 +103,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         usageStatsFlow.value = checkUsageStatsPermission()
         viewModelScope.launch {
             pendingSnapshotsFlow.value = repo.hasPendingSnapshots()
+        }
+    }
+
+    fun reconnectShizuku() {
+        shizuku.reconnect()
+        viewModelScope.launch {
+            refreshInstalledApps(includeSystem = uiState.value.settings.showSystemApps)
         }
     }
 
@@ -166,19 +169,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (enabled) {
                 if (shizuku.state.value !is ShizukuState.Ready) {
-                    statusMessageFlow.value = "Start and authorize Shizuku first."
+                    statusMessageFlow.value = "Connect and authorize Shizuku first."
                     return@launch
                 }
                 if (!checkUsageStatsPermission()) {
-                    statusMessageFlow.value = "Grant Usage Access first so we can detect games."
+                    statusMessageFlow.value = "Grant Usage Access first so games are detected."
                     return@launch
                 }
                 if (uiState.value.selectedGames.isEmpty()) {
-                    statusMessageFlow.value = "Add at least 1 game in the Games tab."
+                    statusMessageFlow.value = "Select at least 1 game in the Games tab."
                     return@launch
                 }
                 if (uiState.value.restrictedApps.isEmpty()) {
-                    statusMessageFlow.value = "Add at least 1 app in the Blocklist tab."
+                    statusMessageFlow.value = "Select at least 1 app in the Blocklist tab."
                     return@launch
                 }
                 repo.setAutoGuardEnabled(true)
@@ -197,7 +200,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val restored = repo.restoreAllFromSnapshots()
             pendingSnapshotsFlow.value = repo.hasPendingSnapshots()
-            statusMessageFlow.value = "Restored $restored apps to normal."
+            statusMessageFlow.value = if (restored >= 0) {
+                "Restored $restored apps to normal."
+            } else {
+                "Shizuku disconnected — reconnect to restore apps."
+            }
         }
     }
 
@@ -209,8 +216,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repo.toggleRestrictedApp(app, selected) }
     }
 
-    fun updateRestrictedAppConfig(entity: RestrictedAppEntity) {
-        viewModelScope.launch { repo.updateRestrictedAppConfig(entity) }
+    fun toggleAppChip(entity: RestrictedAppEntity, chipType: String) {
+        viewModelScope.launch {
+            val updated = when (chipType) {
+                "BG_EXEC" -> entity.copy(blockBackgroundExec = !entity.blockBackgroundExec)
+                "BG_NET" -> entity.copy(blockBackgroundNet = !entity.blockBackgroundNet)
+                "FORCE_STOP" -> entity.copy(forceStopOnLaunch = !entity.forceStopOnLaunch)
+                else -> entity
+            }
+            val newEnabled = when (chipType) {
+                "BG_EXEC" -> updated.blockBackgroundExec
+                "BG_NET" -> updated.blockBackgroundNet
+                "FORCE_STOP" -> updated.forceStopOnLaunch
+                else -> false
+            }
+            repo.updateRestrictedAppConfig(updated)
+            val result = repo.applyAndVerifyChip(updated, chipType, newEnabled)
+            statusMessageFlow.value = result.message
+        }
     }
 
     fun addAllUserAppsToBlocklist() {
@@ -219,10 +242,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repo.addAllAppsToBlocklist(installedAppsFlow.value, gamePkgs)
             statusMessageFlow.value = "Added all non-game user apps to Blocklist."
         }
-    }
-
-    fun setExitDebounceSeconds(seconds: Int) {
-        viewModelScope.launch { repo.setExitDebounceSeconds(seconds) }
     }
 
     fun setShowSystemApps(show: Boolean) {
@@ -239,20 +258,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun checkUsageStatsPermission(): Boolean {
         val ctx = getApplication<Application>()
         val appOps = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-        val mode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            appOps.unsafeCheckOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                ctx.packageName
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            appOps.checkOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                ctx.packageName
-            )
-        }
+        val mode = appOps.unsafeCheckOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            ctx.packageName
+        )
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
@@ -265,11 +275,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     private data class ExtraSnapshot(
-        val logs: List<SessionLogEntity>,
         val installed: List<InstalledAppInfo>,
         val loading: Boolean,
         val usageOk: Boolean,
-        val pending: Boolean
+        val pending: Boolean,
+        val message: String?
     )
 
     class Factory(private val app: Application) : ViewModelProvider.Factory {

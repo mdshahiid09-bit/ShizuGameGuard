@@ -15,6 +15,7 @@ import rikka.shizuku.Shizuku
 sealed interface ShizukuState {
     data object NotInstalled : ShizukuState
     data object NotRunning : ShizukuState
+    data object Disconnected : ShizukuState
     data object PermissionRequired : ShizukuState
     data object BindingService : ShizukuState
     data class Ready(val uid: Int, val shizukuVersion: Int) : ShizukuState
@@ -22,7 +23,7 @@ sealed interface ShizukuState {
 }
 
 /**
- * Manages Shizuku binder availability, runtime permission, and UserService IPC binding.
+ * Manages Shizuku binder availability, runtime permission, disconnect detection, and UserService IPC binding.
  */
 class ShizukuManager(private val context: Context) {
 
@@ -38,6 +39,7 @@ class ShizukuManager(private val context: Context) {
     private var service: IShizuGuardService? = null
 
     private var isBound = false
+    private var hadConnectedBefore = false
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
         ComponentName(context.packageName, ShizuGuardUserService::class.java.name)
@@ -55,7 +57,12 @@ class ShizukuManager(private val context: Context) {
             if (stub != null) {
                 val uid = runCatching { stub.uid }.getOrDefault(-1)
                 val version = runCatching { Shizuku.getVersion() }.getOrDefault(-1)
-                _state.value = ShizukuState.Ready(uid = uid, shizukuVersion = version)
+                if (uid >= 0) {
+                    hadConnectedBefore = true
+                    _state.value = ShizukuState.Ready(uid = uid, shizukuVersion = version)
+                } else {
+                    _state.value = ShizukuState.Disconnected
+                }
             } else {
                 _state.value = ShizukuState.Error("Failed to bind Shizuku UserService")
             }
@@ -64,6 +71,7 @@ class ShizukuManager(private val context: Context) {
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null
             isBound = false
+            _state.value = if (hadConnectedBefore) ShizukuState.Disconnected else ShizukuState.NotRunning
             refreshState()
         }
     }
@@ -75,7 +83,7 @@ class ShizukuManager(private val context: Context) {
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         service = null
         isBound = false
-        _state.value = ShizukuState.NotRunning
+        _state.value = if (hadConnectedBefore) ShizukuState.Disconnected else ShizukuState.NotRunning
     }
 
     private val permissionResultListener =
@@ -90,30 +98,45 @@ class ShizukuManager(private val context: Context) {
         }
 
     fun startListening() {
-        Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
-        Shizuku.addBinderDeadListener(binderDeadListener)
-        Shizuku.addRequestPermissionResultListener(permissionResultListener)
+        runCatching {
+            Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
+            Shizuku.addBinderDeadListener(binderDeadListener)
+            Shizuku.addRequestPermissionResultListener(permissionResultListener)
+        }
         refreshState()
     }
 
     fun stopListening() {
-        Shizuku.removeBinderReceivedListener(binderReceivedListener)
-        Shizuku.removeBinderDeadListener(binderDeadListener)
-        Shizuku.removeRequestPermissionResultListener(permissionResultListener)
-        if (isBound) {
-            runCatching { Shizuku.unbindUserService(userServiceArgs, serviceConnection, true) }
-            isBound = false
-            service = null
+        runCatching {
+            Shizuku.removeBinderReceivedListener(binderReceivedListener)
+            Shizuku.removeBinderDeadListener(binderDeadListener)
+            Shizuku.removeRequestPermissionResultListener(permissionResultListener)
+            if (isBound) {
+                Shizuku.unbindUserService(userServiceArgs, serviceConnection, true)
+            }
         }
+        isBound = false
+        service = null
+    }
+
+    fun reconnect() {
+        service = null
+        isBound = false
+        refreshState()
     }
 
     fun refreshState() {
         if (!isShizukuInstalled()) {
+            service = null
+            isBound = false
             _state.value = ShizukuState.NotInstalled
             return
         }
-        if (!Shizuku.pingBinder()) {
-            _state.value = ShizukuState.NotRunning
+        val binderAlive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        if (!binderAlive) {
+            service = null
+            isBound = false
+            _state.value = if (hadConnectedBefore) ShizukuState.Disconnected else ShizukuState.NotRunning
             return
         }
         val granted = runCatching {
@@ -124,28 +147,39 @@ class ShizukuManager(private val context: Context) {
             _state.value = ShizukuState.PermissionRequired
             return
         }
-        if (service != null) {
-            val uid = runCatching { service?.uid ?: -1 }.getOrDefault(-1)
+        val currentService = service
+        if (currentService != null) {
+            val uid = runCatching { currentService.uid }.getOrDefault(-1)
             if (uid >= 0) {
+                hadConnectedBefore = true
                 _state.value = ShizukuState.Ready(
                     uid = uid,
                     shizukuVersion = runCatching { Shizuku.getVersion() }.getOrDefault(-1)
                 )
                 return
+            } else {
+                service = null
+                isBound = false
             }
         }
         bindServiceIfNeeded()
     }
 
     fun requestPermission() {
-        if (!Shizuku.pingBinder()) {
+        val binderAlive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        if (!binderAlive) {
             refreshState()
             return
         }
-        if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+        val granted = runCatching {
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+
+        if (granted) {
             bindServiceIfNeeded()
         } else {
-            Shizuku.requestPermission(REQUEST_CODE_SHIZUKU)
+            runCatching { Shizuku.requestPermission(REQUEST_CODE_SHIZUKU) }
+                .onFailure { _state.value = ShizukuState.Error(it.message ?: "Permission request failed") }
         }
     }
 
@@ -166,5 +200,15 @@ class ShizukuManager(private val context: Context) {
         }
     }
 
-    fun getService(): IShizuGuardService? = service
+    fun getService(): IShizuGuardService? {
+        val current = service ?: return null
+        val alive = runCatching { current.asBinder().pingBinder() }.getOrDefault(false)
+        if (!alive) {
+            service = null
+            isBound = false
+            _state.value = if (hadConnectedBefore) ShizukuState.Disconnected else ShizukuState.NotRunning
+            return null
+        }
+        return current
+    }
 }

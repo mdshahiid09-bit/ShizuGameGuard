@@ -36,7 +36,26 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace
 
-      - name: Build Release APK
+      - name: Prepare Release Keystore
+        run: |
+          if [ -n "${{ secrets.SHIZU_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.SHIZU_KEYSTORE_BASE64 }}" | base64 -d > app/shizuguard-release.jks
+          else
+            keytool -genkeypair -v \
+              -keystore app/shizuguard-release.jks \
+              -alias shizuguard \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass shizuguard_release_2026 \
+              -keypass shizuguard_release_2026 \
+              -dname "CN=ShizuGameGuard, OU=Community, O=ShizuGameGuard, L=IN, C=IN"
+          fi
+
+      - name: Build Signed Release APK
+        env:
+          SHIZU_KEYSTORE_PATH: shizuguard-release.jks
+          SHIZU_STORE_PASSWORD: ${{ secrets.SHIZU_STORE_PASSWORD || 'shizuguard_release_2026' }}
+          SHIZU_KEY_ALIAS: ${{ secrets.SHIZU_KEY_ALIAS || 'shizuguard' }}
+          SHIZU_KEY_PASSWORD: ${{ secrets.SHIZU_KEY_PASSWORD || 'shizuguard_release_2026' }}
         run: gradle assembleRelease --stacktrace
 
       - name: Collect APKs
@@ -55,7 +74,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: ShizuGameGuard v1.0.${{ github.run_number }}
+          tag_name: v2.0.${{ github.run_number }}
+          name: ShizuGameGuard v2.0.${{ github.run_number }}
           files: release-apks/*.apk
           generate_release_notes: true

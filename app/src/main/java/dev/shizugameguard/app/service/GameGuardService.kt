@@ -10,7 +10,6 @@ import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import dev.shizugameguard.app.MainActivity
@@ -41,11 +40,7 @@ class GameGuardService : Service() {
             val intent = Intent(context, GameGuardService::class.java).apply {
                 action = ACTION_START
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(intent)
         }
 
         fun stop(context: Context) {
@@ -82,18 +77,22 @@ class GameGuardService : Service() {
             ACTION_RESTORE_NOW -> {
                 scope.launch {
                     val repo = (application as ShizuGameGuardApp).container.repository
-                    repo.restoreAllFromSnapshots()
-                    updateNotification("Watching for games", "Background apps restored to normal")
+                    val count = repo.restoreAllFromSnapshots()
+                    val msg = if (count >= 0) {
+                        "Restored $count apps to normal"
+                    } else {
+                        "Shizuku disconnected — open app to reconnect & restore"
+                    }
+                    updateNotification("ShizuGameGuard", msg)
                 }
                 return START_STICKY
             }
 
             else -> {
-                startForegroundCompat(
-                    buildNotification(
-                        title = "ShizuGameGuard Active",
-                        text = "Watching for selected games"
-                    )
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification("ShizuGameGuard Active", "Watching for selected games"),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                 )
                 startMonitoringLoop()
                 return START_STICKY
@@ -106,11 +105,20 @@ class GameGuardService : Service() {
         monitorJob = scope.launch(Dispatchers.Default) {
             val container = (application as ShizuGameGuardApp).container
             val repo = container.repository
+            val shizuku = container.shizukuManager
             val prefs = repo.settings.first()
             val machine = GameGuardStateMachine(exitDebounceMs = prefs.exitDebounceSeconds * 1000L)
 
             while (isActive) {
-                val fgPkg = queryForegroundPackage()
+                val svc = shizuku.getService()
+                if (svc == null) {
+                    shizuku.refreshState()
+                }
+
+                // Prefer Shizuku `dumpsys activity/window` for 100% accurate live foreground detection
+                val shizukuFg = runCatching { svc?.foregroundPackage }.getOrNull()
+                val fgPkg = shizukuFg ?: queryForegroundPackageFallback()
+
                 val games = repo.getSelectedGamesSnapshot()
                 val watchedMap = games.associateBy { it.packageName }
 
@@ -123,19 +131,34 @@ class GameGuardService : Service() {
                         val game = watchedMap[action.gamePackage]
                         if (game != null) {
                             val count = repo.activateGameMode(game)
-                            updateNotification(
-                                title = "Game Mode Active: ${game.appLabel}",
-                                text = "$count background apps restricted. Will restore on exit."
-                            )
+                            if (count >= 0) {
+                                updateNotification(
+                                    title = "Game Mode Active: ${game.appLabel}",
+                                    text = "$count apps restricted • Will auto-restore on exit"
+                                )
+                            } else {
+                                machine.reset()
+                                updateNotification(
+                                    title = "Shizuku Disconnected",
+                                    text = "Tap to reconnect Shizuku and protect your session"
+                                )
+                            }
                         }
                     }
 
                     is GameGuardStateMachine.Action.RestoreNormal -> {
                         val restored = repo.restoreAllFromSnapshots()
-                        updateNotification(
-                            title = "ShizuGameGuard Active",
-                            text = "Restored $restored apps to normal. Watching for games."
-                        )
+                        if (restored >= 0) {
+                            updateNotification(
+                                title = "ShizuGameGuard Active",
+                                text = "Restored $restored apps to normal. Watching for games."
+                            )
+                        } else {
+                            updateNotification(
+                                title = "Restore Pending (Shizuku Offline)",
+                                text = "Reconnect Shizuku to restore restricted apps."
+                            )
+                        }
                     }
 
                     GameGuardStateMachine.Action.None -> Unit
@@ -146,10 +169,10 @@ class GameGuardService : Service() {
         }
     }
 
-    private fun queryForegroundPackage(): String? {
+    private fun queryForegroundPackageFallback(): String? {
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
         val now = System.currentTimeMillis()
-        val events = usm.queryEvents(now - 10_000L, now)
+        val events = usm.queryEvents(now - 60_000L, now)
         val event = UsageEvents.Event()
         var latestPkg = lastKnownForegroundPackage
         var latestTs = 0L
@@ -163,18 +186,6 @@ class GameGuardService : Service() {
         }
         lastKnownForegroundPackage = latestPkg
         return latestPkg
-    }
-
-    private fun startForegroundCompat(notification: Notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
     }
 
     private fun updateNotification(title: String, text: String) {
@@ -209,17 +220,15 @@ class GameGuardService : Service() {
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "ShizuGameGuard Monitor",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Monitors active game state and auto-restores background apps."
-            }
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "ShizuGameGuard Monitor",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Monitors active game state and auto-restores background apps."
         }
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(channel)
     }
 
     override fun onDestroy() {

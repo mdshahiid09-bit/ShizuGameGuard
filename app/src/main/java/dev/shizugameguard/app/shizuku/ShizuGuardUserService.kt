@@ -61,6 +61,26 @@ class ShizuGuardUserService : IShizuGuardService.Stub() {
         ).exitCode
     }
 
+    override fun getForegroundPackage(): String? {
+        val actRes = exec(listOf("sh", "-c", "dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | head -n 5"))
+        val fromAct = CommandSanitizer.parseForegroundPackage(actRes.stdout)
+        if (fromAct != null) return fromAct
+
+        val winRes = exec(listOf("sh", "-c", "dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' | head -n 5"))
+        return CommandSanitizer.parseForegroundPackage(winRes.stdout)
+    }
+
+    override fun setStandbyBucket(packageName: String, bucket: String): Int {
+        if (!CommandSanitizer.isValidPackageName(packageName) || !CommandSanitizer.isValidBucket(bucket)) {
+            return -1
+        }
+        return exec(listOf("am", "set-standby-bucket", packageName, bucket.lowercase())).exitCode
+    }
+
+    override fun listUserPackages(): String {
+        return exec(listOf("pm", "list", "packages", "-3")).stdout
+    }
+
     private data class ExecResult(val exitCode: Int, val stdout: String)
 
     private fun exec(command: List<String>): ExecResult {

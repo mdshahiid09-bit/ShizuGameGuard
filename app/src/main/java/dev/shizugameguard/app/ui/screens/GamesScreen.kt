@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,11 +40,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.shizugameguard.app.data.repository.InstalledAppInfo
 import dev.shizugameguard.app.ui.MainUiState
 import dev.shizugameguard.app.ui.components.AppIconImage
+import dev.shizugameguard.app.ui.theme.NeonCyan
+import dev.shizugameguard.app.ui.theme.NeonMagenta
 
 @Composable
 fun GamesScreen(
@@ -69,6 +74,8 @@ fun GamesScreen(
             )
     }
 
+    val detectedCount = remember(filtered) { filtered.count { it.isLikelyGame } }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -76,11 +83,11 @@ fun GamesScreen(
     ) {
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "Select Games to Watch",
+            text = "Games ($detectedCount detected)",
             style = MaterialTheme.typography.titleLarge
         )
         Text(
-            text = "Whenever a selected game opens, blocked apps are restricted automatically.",
+            text = "Detected games appear first. Tap any app to add or remove it as a game trigger.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -89,7 +96,7 @@ fun GamesScreen(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Search games (e.g. Free Fire)") },
+            placeholder = { Text("Search games (Free Fire, BGMI...)") },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
@@ -99,20 +106,28 @@ fun GamesScreen(
 
         if (state.isLoadingApps) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                CircularProgressIndicator(color = NeonCyan)
+            }
+        } else if (filtered.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "No matching apps found.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(filtered, key = { it.packageName }) { app ->
                     val isSelected = app.packageName in selectedPkgs
                     val cardColor by animateColorAsState(
                         targetValue = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            NeonCyan.copy(alpha = 0.14f)
                         } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
                         },
                         label = "gameCardColor"
                     )
@@ -122,11 +137,23 @@ fun GamesScreen(
                         label = "gameCheckScale"
                     )
 
+                    val cardModifier = if (isSelected) {
+                        Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.2.dp,
+                                Brush.linearGradient(listOf(NeonCyan, NeonMagenta)),
+                                RoundedCornerShape(18.dp)
+                            )
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
+
                     Card(
                         onClick = { onToggleGame(app, !isSelected) },
                         shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(containerColor = cardColor),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = cardModifier
                     ) {
                         Row(
                             modifier = Modifier
@@ -149,7 +176,10 @@ fun GamesScreen(
                                         Spacer(modifier = Modifier.width(8.dp))
                                         AssistChip(
                                             onClick = { onToggleGame(app, !isSelected) },
-                                            label = { Text("Game") }
+                                            label = { Text("Detected", maxLines = 1, softWrap = false) },
+                                            colors = AssistChipDefaults.assistChipColors(
+                                                labelColor = NeonCyan
+                                            )
                                         )
                                     }
                                 }
@@ -169,11 +199,7 @@ fun GamesScreen(
                                     Icons.Rounded.RadioButtonUnchecked
                                 },
                                 contentDescription = null,
-                                tint = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                                tint = if (isSelected) NeonCyan else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.scale(iconScale)
                             )
                         }

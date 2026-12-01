@@ -14,21 +14,30 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,7 +46,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -45,14 +57,14 @@ import dev.shizugameguard.app.ui.MainViewModel
 import dev.shizugameguard.app.ui.screens.BlockedAppsScreen
 import dev.shizugameguard.app.ui.screens.DashboardScreen
 import dev.shizugameguard.app.ui.screens.GamesScreen
-import dev.shizugameguard.app.ui.screens.LogsScreen
+import dev.shizugameguard.app.ui.theme.NeonCyan
+import dev.shizugameguard.app.ui.theme.NeonMagenta
 import dev.shizugameguard.app.ui.theme.ShizuGameGuardTheme
 
 private enum class NavTab(val label: String, val icon: ImageVector) {
-    Dashboard("Guard", Icons.Rounded.Shield),
+    Guard("Guard", Icons.Rounded.Shield),
     Games("Games", Icons.Rounded.SportsEsports),
-    Blocklist("Blocklist", Icons.Rounded.Block),
-    Logs("Logs", Icons.Rounded.History)
+    Blocklist("Blocklist", Icons.Rounded.Block)
 }
 
 class MainActivity : ComponentActivity() {
@@ -81,7 +93,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ShizuGameGuardRoot(vm: MainViewModel) {
     val state by vm.uiState.collectAsStateWithLifecycle()
-    var currentTab by rememberSaveable { mutableStateOf(NavTab.Dashboard) }
+    var currentTab by rememberSaveable { mutableStateOf(NavTab.Guard) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -108,21 +120,53 @@ private fun ShizuGameGuardRoot(vm: MainViewModel) {
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
-                title = { Text("ShizuGameGuard") }
+                title = {
+                    Text(
+                        text = "SHIZU GAME GUARD",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = NeonCyan
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            NavigationBar {
-                NavTab.entries.forEach { tab ->
-                    NavigationBarItem(
-                        selected = currentTab == tab,
-                        onClick = { currentTab = tab },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) }
-                    )
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(NeonCyan.copy(alpha = 0.5f), NeonMagenta.copy(alpha = 0.5f))
+                            )
+                        )
+                )
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ) {
+                    NavTab.entries.forEach { tab ->
+                        NavigationBarItem(
+                            selected = currentTab == tab,
+                            onClick = { currentTab = tab },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = { Text(tab.label, maxLines = 1, softWrap = false) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = NeonCyan,
+                                selectedTextColor = NeonCyan,
+                                indicatorColor = NeonCyan.copy(alpha = 0.18f),
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -136,9 +180,10 @@ private fun ShizuGameGuardRoot(vm: MainViewModel) {
             label = "tabTransition"
         ) { tab ->
             when (tab) {
-                NavTab.Dashboard -> DashboardScreen(
+                NavTab.Guard -> DashboardScreen(
                     state = state,
                     onRequestShizuku = vm::requestShizukuPermission,
+                    onReconnectShizuku = vm::reconnectShizuku,
                     onOpenShizuku = vm::openShizukuApp,
                     onGrantUsageStats = vm::grantUsageStatsViaShizuku,
                     onToggleAutoGuard = vm::toggleAutoGuard,
@@ -155,14 +200,9 @@ private fun ShizuGameGuardRoot(vm: MainViewModel) {
                 NavTab.Blocklist -> BlockedAppsScreen(
                     state = state,
                     onToggleApp = vm::toggleRestrictedApp,
-                    onUpdateConfig = vm::updateRestrictedAppConfig,
+                    onToggleChip = vm::toggleAppChip,
                     onToggleShowSystem = vm::setShowSystemApps,
                     onAddAllUserApps = vm::addAllUserAppsToBlocklist
-                )
-
-                NavTab.Logs -> LogsScreen(
-                    state = state,
-                    onDebounceChange = vm::setExitDebounceSeconds
                 )
             }
         }

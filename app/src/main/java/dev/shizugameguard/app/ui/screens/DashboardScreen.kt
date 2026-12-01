@@ -7,7 +7,10 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,10 +25,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -35,23 +39,43 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.shizugameguard.app.data.repository.GuardSessionState
 import dev.shizugameguard.app.shizuku.ShizukuState
 import dev.shizugameguard.app.ui.MainUiState
 import dev.shizugameguard.app.ui.components.PulseShieldIndicator
 import dev.shizugameguard.app.ui.components.ShieldVisualMode
+import dev.shizugameguard.app.ui.theme.NeonCyan
+import dev.shizugameguard.app.ui.theme.NeonGreen
+import dev.shizugameguard.app.ui.theme.NeonMagenta
+import dev.shizugameguard.app.ui.theme.NeonRed
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.delay
 
 @Composable
 fun DashboardScreen(
     state: MainUiState,
     onRequestShizuku: () -> Unit,
+    onReconnectShizuku: () -> Unit,
     onOpenShizuku: () -> Unit,
     onGrantUsageStats: () -> Unit,
     onToggleAutoGuard: (Boolean) -> Unit,
@@ -60,25 +84,161 @@ fun DashboardScreen(
     onNavigateToBlocklist: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val shizukuReady = state.shizukuState is ShizukuState.Ready
     val shieldMode = when {
         state.sessionState is GuardSessionState.Active -> ShieldVisualMode.GAME_ACTIVE
         state.settings.autoGuardEnabled -> ShieldVisualMode.WATCHING
+        shizukuReady -> ShieldVisualMode.CONNECTED
         else -> ShieldVisualMode.IDLE
     }
 
+    // Live ticking timer while a game session is active
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(state.sessionState) {
+        if (state.sessionState is GuardSessionState.Active) {
+            while (true) {
+                nowMs = System.currentTimeMillis()
+                delay(1000L)
+            }
+        }
+    }
+
+    val detectedGamesCount = remember(state.installedApps) {
+        state.installedApps.count { it.isLikelyGame }
+    }
+
+    val sessionTimerText = when (val session = state.sessionState) {
+        is GuardSessionState.Active -> {
+            val elapsedSec = ((nowMs - session.startedAt).coerceAtLeast(0L)) / 1000L
+            val mins = elapsedSec / 60L
+            val secs = elapsedSec % 60L
+            String.format(Locale.US, "%02d:%02d", mins, secs)
+        }
+        GuardSessionState.Idle -> "00:00"
+    }
+
+    val blockedCountText = when (val session = state.sessionState) {
+        is GuardSessionState.Active -> session.restrictedCount.toString()
+        GuardSessionState.Idle -> state.restrictedApps.size.toString()
+    }
+
+    val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val lastRestoreTitle = when (state.settings.lastRestoreSuccess) {
+        true -> "Success"
+        false -> "Failed"
+        null -> "None"
+    }
+    val lastRestoreSub = if (state.settings.lastRestoreTimeMs > 0L) {
+        "Last Restore • ${timeFormatter.format(Date(state.settings.lastRestoreTimeMs))}"
+    } else {
+        "Last Restore"
+    }
+
+    val heroBorderBrush = Brush.linearGradient(
+        colors = when (shieldMode) {
+            ShieldVisualMode.GAME_ACTIVE -> listOf(NeonMagenta, NeonCyan)
+            ShieldVisualMode.WATCHING -> listOf(NeonCyan, NeonMagenta.copy(alpha = 0.6f))
+            ShieldVisualMode.CONNECTED -> listOf(NeonGreen.copy(alpha = 0.8f), NeonCyan.copy(alpha = 0.5f))
+            ShieldVisualMode.IDLE -> listOf(
+                MaterialTheme.colorScheme.outline,
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+            )
+        }
+    )
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Shizuku Disconnect / Offline Warning Banner
+        item {
+            AnimatedVisibility(
+                visible = !shizukuReady,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                ShizukuWarningBanner(
+                    shizukuState = state.shizukuState,
+                    onReconnect = onReconnectShizuku,
+                    onRequestPermission = onRequestShizuku,
+                    onOpenShizuku = onOpenShizuku
+                )
+            }
+        }
+
+        // Connected Status Pill when Shizuku is Ready
+        item {
+            AnimatedVisibility(
+                visible = shizukuReady,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                val ready = state.shizukuState as? ShizukuState.Ready
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = NeonGreen.copy(alpha = 0.10f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, NeonGreen.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = NeonGreen
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "Shizuku Connected",
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(NeonGreen.copy(alpha = 0.18f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "UID ${ready?.uid ?: 2000}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = NeonGreen,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Hero Pulse Shield & Auto-Guard Toggle Card
         item {
             Card(
                 shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f)
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .border(1.2.dp, heroBorderBrush, RoundedCornerShape(24.dp))
                     .animateContentSize()
             ) {
                 Column(
@@ -88,68 +248,89 @@ fun DashboardScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     PulseShieldIndicator(mode = shieldMode)
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     AnimatedContent(targetState = state.sessionState, label = "sessionTitle") { session ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             when (session) {
                                 is GuardSessionState.Active -> {
                                     Text(
-                                        text = "Game Mode Active",
+                                        text = "GAME MODE ACTIVE",
                                         style = MaterialTheme.typography.titleLarge,
-                                        color = MaterialTheme.colorScheme.tertiary
+                                        color = NeonMagenta,
+                                        textAlign = TextAlign.Center
                                     )
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = "${session.gameLabel} • ${session.restrictedCount} apps restricted",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
 
                                 GuardSessionState.Idle -> {
                                     Text(
                                         text = if (state.settings.autoGuardEnabled) {
-                                            "Auto-Guard Watching"
+                                            "AUTO-GUARD WATCHING"
                                         } else {
-                                            "Auto-Guard Paused"
+                                            "AUTO-GUARD PAUSED"
                                         },
-                                        style = MaterialTheme.typography.titleLarge
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = if (state.settings.autoGuardEnabled) NeonCyan else MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.Center
                                     )
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = if (state.settings.autoGuardEnabled) {
-                                            "Background apps will be blocked when you launch a game"
+                                            "Selected apps will lock automatically on game launch"
                                         } else {
-                                            "Turn on Auto-Guard to protect your ping & RAM while gaming"
+                                            "Enable Auto-Guard to block background lag while gaming"
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(18.dp))
 
+                    // Fixed layout: weight(1f) prevents subtitle from ever overlapping Switch
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp)
+                        ) {
                             Text(
-                                text = "Enable Auto-Guard",
-                                style = MaterialTheme.typography.titleMedium
+                                text = "Auto-Guard",
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Auto-restrict on launch • Auto-restore on exit",
+                                text = "Restrict on game launch & restore on exit",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Switch(
                             checked = state.settings.autoGuardEnabled,
-                            onCheckedChange = onToggleAutoGuard
+                            onCheckedChange = onToggleAutoGuard,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = NeonCyan
+                            )
                         )
                     }
 
@@ -162,28 +343,19 @@ fun DashboardScreen(
                             onClick = onForceRestoreAll,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 12.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.secondary
-                            )
+                                .padding(top = 14.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = NeonGreen)
                         ) {
                             Icon(Icons.Rounded.Restore, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Restore All Apps to Normal Now")
+                            Text("Restore All Apps Now", maxLines = 1, softWrap = false)
                         }
                     }
                 }
             }
         }
 
-        item {
-            ShizukuStatusCard(
-                shizukuState = state.shizukuState,
-                onRequestPermission = onRequestShizuku,
-                onOpenShizuku = onOpenShizuku
-            )
-        }
-
+        // Usage Access Banner
         item {
             AnimatedVisibility(
                 visible = !state.hasUsageStatsPermission,
@@ -191,144 +363,186 @@ fun DashboardScreen(
                 exit = fadeOut() + shrinkVertically()
             ) {
                 Card(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
+                        containerColor = NeonMagenta.copy(alpha = 0.12f)
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, NeonMagenta.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp)
+                        ) {
                             Text(
                                 text = "Usage Access Needed",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "Required to detect when your game opens & closes.",
+                                text = "Needed as fallback for game launch/exit detection.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
                         Button(onClick = onGrantUsageStats) {
-                            Text("Grant")
+                            Text("Grant", maxLines = 1, softWrap = false)
                         }
                     }
                 }
             }
         }
 
+        // Exactly 4 Stats Cards in a 2x2 Grid
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                StatTile(
-                    title = "Games",
-                    value = state.selectedGames.size.toString(),
-                    icon = Icons.Rounded.SportsEsports,
-                    onClick = onNavigateToGames,
-                    modifier = Modifier.weight(1f)
-                )
-                StatTile(
-                    title = "Blocklist",
-                    value = state.restrictedApps.size.toString(),
-                    icon = Icons.Rounded.Block,
-                    onClick = onNavigateToBlocklist,
-                    modifier = Modifier.weight(1f)
-                )
-                StatTile(
-                    title = "Debounce",
-                    value = "${state.settings.exitDebounceSeconds}s",
-                    icon = Icons.Rounded.Timer,
-                    onClick = {},
-                    modifier = Modifier.weight(1f)
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    GamingStatCard(
+                        title = "Games",
+                        value = detectedGamesCount.toString(),
+                        subtitle = "${state.selectedGames.size} selected",
+                        icon = Icons.Rounded.SportsEsports,
+                        accent = NeonCyan,
+                        onClick = onNavigateToGames,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GamingStatCard(
+                        title = "Blocked Apps",
+                        value = blockedCountText,
+                        subtitle = if (state.sessionState is GuardSessionState.Active) "Active now" else "In blocklist",
+                        icon = Icons.Rounded.Block,
+                        accent = NeonMagenta,
+                        onClick = onNavigateToBlocklist,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    GamingStatCard(
+                        title = "Session Timer",
+                        value = sessionTimerText,
+                        subtitle = if (state.sessionState is GuardSessionState.Active) "Running" else "Idle",
+                        icon = Icons.Rounded.Timer,
+                        accent = NeonCyan,
+                        onClick = {},
+                        modifier = Modifier.weight(1f)
+                    )
+                    GamingStatCard(
+                        title = lastRestoreSub,
+                        value = lastRestoreTitle,
+                        subtitle = if (state.settings.lastRestoreTimeMs > 0L) {
+                            "${state.settings.lastRestoreCount} apps"
+                        } else {
+                            "No restores yet"
+                        },
+                        icon = Icons.Rounded.Restore,
+                        accent = if (state.settings.lastRestoreSuccess == false) NeonRed else NeonGreen,
+                        onClick = {},
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ShizukuStatusCard(
+private fun ShizukuWarningBanner(
     shizukuState: ShizukuState,
+    onReconnect: () -> Unit,
     onRequestPermission: () -> Unit,
     onOpenShizuku: () -> Unit
 ) {
-    val isReady = shizukuState is ShizukuState.Ready
-    val containerColor = if (isReady) {
-        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
-    } else {
-        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
-    }
-
     Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = containerColor),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = NeonRed.copy(alpha = 0.14f)),
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize()
+            .border(1.dp, NeonRed.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = NeonRed
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 10.dp)
             ) {
-                Icon(
-                    imageVector = if (isReady) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
-                    contentDescription = null,
-                    tint = if (isReady) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
+                Text(
+                    text = when (shizukuState) {
+                        ShizukuState.NotInstalled -> "Shizuku Not Installed"
+                        ShizukuState.Disconnected -> "Shizuku Disconnected"
+                        ShizukuState.NotRunning -> "Shizuku Not Running"
+                        ShizukuState.PermissionRequired -> "Permission Required"
+                        ShizukuState.BindingService -> "Connecting to Shizuku..."
+                        is ShizukuState.Error -> "Shizuku Connection Error"
+                        is ShizukuState.Ready -> "Connected"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = NeonRed,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = when (shizukuState) {
-                            is ShizukuState.Ready -> "Shizuku Connected (UID ${shizukuState.uid})"
-                            ShizukuState.NotInstalled -> "Shizuku Not Installed"
-                            ShizukuState.NotRunning -> "Shizuku Not Running"
-                            ShizukuState.PermissionRequired -> "Shizuku Permission Needed"
-                            ShizukuState.BindingService -> "Connecting to Shizuku..."
-                            is ShizukuState.Error -> "Shizuku Error"
-                        },
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = when (shizukuState) {
-                            is ShizukuState.Ready -> "Privileged AppOps & NetPolicy ready"
-                            ShizukuState.NotInstalled -> "Install Shizuku app to enable rootless control"
-                            ShizukuState.NotRunning -> "Open Shizuku & start via Wireless Debugging"
-                            ShizukuState.PermissionRequired -> "Allow ShizuGameGuard to use Shizuku"
-                            ShizukuState.BindingService -> "Binding UserService..."
-                            is ShizukuState.Error -> shizukuState.message
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = when (shizukuState) {
+                        ShizukuState.NotInstalled -> "Install Shizuku to enable background app control."
+                        ShizukuState.Disconnected -> "Shizuku service disconnected. Tap Reconnect."
+                        ShizukuState.NotRunning -> "Start Shizuku via Wireless Debugging, then Reconnect."
+                        ShizukuState.PermissionRequired -> "Grant ShizuGameGuard access in Shizuku."
+                        ShizukuState.BindingService -> "Binding privileged UserService..."
+                        is ShizukuState.Error -> shizukuState.message
+                        is ShizukuState.Ready -> ""
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-
-            if (!isReady) {
-                Spacer(modifier = Modifier.width(10.dp))
-                when (shizukuState) {
-                    ShizukuState.PermissionRequired -> {
-                        Button(onClick = onRequestPermission) { Text("Allow") }
+            when (shizukuState) {
+                ShizukuState.PermissionRequired -> {
+                    Button(onClick = onRequestPermission) {
+                        Text("Allow", maxLines = 1, softWrap = false)
                     }
-                    ShizukuState.NotRunning -> {
-                        FilledTonalButton(onClick = onOpenShizuku) { Text("Open") }
+                }
+                ShizukuState.NotRunning -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilledTonalButton(onClick = onReconnect) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Reconnect", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(onClick = onOpenShizuku) {
+                            Text("Open", maxLines = 1, softWrap = false)
+                        }
                     }
-                    else -> Unit
+                }
+                else -> {
+                    FilledTonalButton(onClick = onReconnect) {
+                        Text("Reconnect", maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }
@@ -336,10 +550,12 @@ private fun ShizukuStatusCard(
 }
 
 @Composable
-private fun StatTile(
+private fun GamingStatCard(
     title: String,
     value: String,
+    subtitle: String,
     icon: ImageVector,
+    accent: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -347,26 +563,43 @@ private fun StatTile(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        modifier = modifier
+        modifier = modifier.border(
+            width = 1.dp,
+            brush = Brush.linearGradient(
+                listOf(accent.copy(alpha = 0.55f), MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+            ),
+            shape = RoundedCornerShape(18.dp)
+        )
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
+                tint = accent
             )
             Text(
                 text = value,
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

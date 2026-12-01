@@ -2,6 +2,7 @@ package dev.shizugameguard.app.shizuku
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,5 +36,29 @@ class CommandSanitizerTest {
         assertTrue(CommandSanitizer.isUidInBlacklistOutput(output, 10234))
         assertTrue(CommandSanitizer.isUidInBlacklistOutput(output, 10398))
         assertFalse(CommandSanitizer.isUidInBlacklistOutput(output, 1023))
+    }
+
+    @Test
+    fun `parses foreground package from dumpsys activity and window`() {
+        val actLine = "  topResumedActivity=ActivityRecord{1234 u0 com.dts.freefireth/.FFMainActivity t45}"
+        assertEquals("com.dts.freefireth", CommandSanitizer.parseForegroundPackage(actLine))
+
+        val winLine = "  mCurrentFocus=Window{abcd u0 com.instagram.android/com.instagram.mainactivity.LauncherActivity}"
+        assertEquals("com.instagram.android", CommandSanitizer.parseForegroundPackage(winLine))
+
+        assertNull(CommandSanitizer.parseForegroundPackage("nothing here"))
+    }
+
+    @Test
+    fun `parses pm list packages output`() {
+        val pmOut = "package:com.dts.freefireth\npackage:com.whatsapp\ninvalid\n"
+        assertEquals(listOf("com.dts.freefireth", "com.whatsapp"), CommandSanitizer.parsePackageList(pmOut))
+    }
+
+    @Test
+    fun `validates standby buckets`() {
+        assertTrue(CommandSanitizer.isValidBucket("restricted"))
+        assertTrue(CommandSanitizer.isValidBucket("active"))
+        assertFalse(CommandSanitizer.isValidBucket("invalid_bucket"))
     }
 }

@@ -10,4 +10,7 @@ interface IShizuGuardService {
     int setBackgroundNetRestricted(int uid, boolean restricted) = 5;
     int forceStopPackage(String packageName) = 6;
     int grantUsageStatsPermission(String selfPackageName) = 7;
+    String getForegroundPackage() = 8;
+    int setStandbyBucket(String packageName, String bucket) = 9;
+    String listUserPackages() = 10;
 }

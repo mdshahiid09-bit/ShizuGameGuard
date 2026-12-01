@@ -12,14 +12,31 @@ android {
 
     defaultConfig {
         applicationId = "dev.shizugameguard.app"
-        minSdk = 26
+        minSdk = 33
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("SHIZU_KEYSTORE_PATH")
+            val storePass = System.getenv("SHIZU_STORE_PASSWORD")
+            val alias = System.getenv("SHIZU_KEY_ALIAS")
+            val keyPass = System.getenv("SHIZU_KEY_PASSWORD")
+            if (!keystorePath.isNullOrBlank() && file(keystorePath).exists() &&
+                !storePass.isNullOrBlank() && !alias.isNullOrBlank() && !keyPass.isNullOrBlank()
+            ) {
+                storeFile = file(keystorePath)
+                storePassword = storePass
+                keyAlias = alias
+                keyPassword = keyPass
+            }
         }
     }
 
@@ -30,7 +47,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            val releaseSign = signingConfigs.getByName("release")
+            signingConfig = if (releaseSign.storeFile != null) {
+                releaseSign
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
         debug {
             isDebuggable = true
