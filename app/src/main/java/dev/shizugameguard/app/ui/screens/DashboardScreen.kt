@@ -1,5 +1,6 @@
 package dev.shizugameguard.app.ui.screens
 
+import android.graphics.drawable.Drawable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -15,10 +16,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,6 +64,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import dev.shizugameguard.app.data.local.SelectedGameEntity
 import dev.shizugameguard.app.data.repository.GuardSessionState
@@ -69,10 +73,13 @@ import dev.shizugameguard.app.ui.MainUiState
 import dev.shizugameguard.app.ui.components.AppIconImage
 import dev.shizugameguard.app.ui.components.PulseShieldIndicator
 import dev.shizugameguard.app.ui.components.ShieldVisualMode
+import dev.shizugameguard.app.ui.theme.NavyDeepBg
+import dev.shizugameguard.app.ui.theme.NavySurface
 import dev.shizugameguard.app.ui.theme.NeonCyan
 import dev.shizugameguard.app.ui.theme.NeonGreen
 import dev.shizugameguard.app.ui.theme.NeonMagenta
 import dev.shizugameguard.app.ui.theme.NeonRed
+import dev.shizugameguard.app.ui.theme.ShizuGameGuardTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -457,117 +464,14 @@ fun DashboardScreen(
             val iconMap = remember(state.installedApps) {
                 state.installedApps.associate { it.packageName to it.icon }
             }
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(
-                        1.dp,
-                        Brush.linearGradient(listOf(NeonMagenta.copy(alpha = 0.6f), NeonCyan.copy(alpha = 0.6f))),
-                        RoundedCornerShape(20.dp)
-                    )
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.RocketLaunch, contentDescription = null, tint = NeonMagenta)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Game Launcher & Booster",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                        }
-                        if (state.selectedGames.isNotEmpty()) {
-                            Text(
-                                text = "${state.selectedGames.size} ready",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = NeonCyan
-                            )
-                        }
-                    }
-
-                    if (state.selectedGames.isEmpty()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Add Free Fire or any game to boost & launch directly.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 10.dp)
-                            )
-                            FilledTonalButton(onClick = onNavigateToGames) {
-                                Text("Add Game", maxLines = 1, softWrap = false)
-                            }
-                        }
-                    } else {
-                        state.selectedGames.forEach { game ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.65f))
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AppIconImage(
-                                    drawable = iconMap[game.packageName],
-                                    contentDescription = game.appLabel,
-                                    size = 40.dp
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 8.dp)
-                                ) {
-                                    Text(
-                                        text = game.appLabel,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "Restricts ${state.restrictedApps.size} apps & boosts",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Button(
-                                    onClick = { onBoostAndLaunch(game) },
-                                    enabled = !state.isBoosting,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = NeonCyan,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                ) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Play", maxLines = 1, softWrap = false)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            GameLauncherBoosterCard(
+                games = state.selectedGames,
+                restrictedAppsCount = state.restrictedApps.size,
+                isBoosting = state.isBoosting,
+                iconLookup = { pkg -> iconMap[pkg] },
+                onBoostAndLaunch = onBoostAndLaunch,
+                onAddGameClick = onNavigateToGames
+            )
         }
 
         // Exactly 4 Stats Cards in a 2x2 Grid
@@ -799,6 +703,216 @@ private fun TelemetryPill(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+fun GameLauncherBoosterCard(
+    games: List<SelectedGameEntity>,
+    restrictedAppsCount: Int,
+    isBoosting: Boolean,
+    iconLookup: (String) -> Drawable?,
+    onBoostAndLaunch: (SelectedGameEntity) -> Unit,
+    onAddGameClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val borderBrush = Brush.linearGradient(
+        colors = listOf(NeonMagenta.copy(alpha = 0.72f), NeonCyan.copy(alpha = 0.72f))
+    )
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = NavySurface),
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.2.dp, borderBrush, RoundedCornerShape(22.dp))
+            .animateContentSize()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // 1. Header row: magenta rocket + title (weight 1f) + non-wrapping cyan pill badge
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RocketLaunch,
+                    contentDescription = null,
+                    tint = NeonMagenta,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Game Booster",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp)
+                )
+                if (games.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(NeonCyan.copy(alpha = 0.16f))
+                            .border(1.dp, NeonCyan.copy(alpha = 0.55f), RoundedCornerShape(50))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "${games.size} ready",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = NeonCyan,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            if (games.isEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(NavyDeepBg.copy(alpha = 0.85f))
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Add Free Fire or any game to boost & launch directly.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    )
+                    FilledTonalButton(onClick = onAddGameClick) {
+                        Text("Add Game", maxLines = 1, softWrap = false)
+                    }
+                }
+            } else {
+                games.forEach { game ->
+                    val subtitleText = if (restrictedAppsCount == 0) {
+                        "No apps in blocklist"
+                    } else {
+                        "Restricts $restrictedAppsCount apps"
+                    }
+
+                    // 2. Game row inside slightly darker inner surface
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(NavyDeepBg.copy(alpha = 0.9f))
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                                RoundedCornerShape(16.dp)
+                            )
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AppIconImage(
+                            drawable = iconLookup(game.packageName),
+                            contentDescription = game.appLabel,
+                            size = 52.dp
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 12.dp)
+                        ) {
+                            Text(
+                                text = game.appLabel,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = subtitleText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        // 3. Pill-shaped cyan Play button with minWidth 104dp
+                        Button(
+                            onClick = { onBoostAndLaunch(game) },
+                            enabled = !isBoosting,
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = NeonCyan,
+                                contentColor = Color.Black
+                            ),
+                            modifier = Modifier.defaultMinSize(minWidth = 104.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Play",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Preview(name = "Game Booster - 360dp", widthDp = 360, showBackground = true, backgroundColor = 0xFF070B14)
+@Composable
+private fun GameLauncherBoosterCardPreview360() {
+    ShizuGameGuardTheme {
+        Box(modifier = Modifier.padding(16.dp)) {
+            GameLauncherBoosterCard(
+                games = listOf(
+                    SelectedGameEntity("com.dts.freefireth", "Free Fire MAX Battlegrounds")
+                ),
+                restrictedAppsCount = 0,
+                isBoosting = false,
+                iconLookup = { null },
+                onBoostAndLaunch = {},
+                onAddGameClick = {}
+            )
+        }
+    }
+}
+
+@Preview(name = "Game Booster - 412dp", widthDp = 412, showBackground = true, backgroundColor = 0xFF070B14)
+@Composable
+private fun GameLauncherBoosterCardPreview412() {
+    ShizuGameGuardTheme {
+        Box(modifier = Modifier.padding(16.dp)) {
+            GameLauncherBoosterCard(
+                games = listOf(
+                    SelectedGameEntity("com.dts.freefireth", "Free Fire"),
+                    SelectedGameEntity("com.pubg.imobile", "Battlegrounds Mobile India")
+                ),
+                restrictedAppsCount = 12,
+                isBoosting = false,
+                iconLookup = { null },
+                onBoostAndLaunch = {},
+                onAddGameClick = {}
             )
         }
     }
